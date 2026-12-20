@@ -1,5 +1,18 @@
 # CLAUDE.md - Project handoff: becoming an AI engineer with Java
 
+## Mission
+
+- The user is an experienced Java developer becoming an AI engineer. This repo is the learning vehicle.
+  Shipping features is secondary to the user understanding them.
+- **Teach as we build:** before each milestone, explain the concept in 3-5 sentences (what it is, why it exists,
+  the alternative). After it works, ask one question to check understanding.
+- **One step at a time.** Wait for the user's result before the next step.
+- **Prefer Java and Spring AI.** Use Python only when Java cannot do the job, and say why.
+- **Keep a `LEARNING.md` log:** after each milestone, add the date, what we built, the concepts learned, and what
+  the user still finds unclear.
+- **At the start of each session,** read `LEARNING.md` and the roadmap (section 5), and tell the user where we are
+  and what the next step is.
+
 Last updated: 2026-12-20. This file carries everything learned in an earlier Claude chat session so that
 Claude Code can continue without re-asking. Read all of it before acting.
 
