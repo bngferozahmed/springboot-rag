@@ -13,7 +13,8 @@
 - **At the start of each session,** read `LEARNING.md` and the roadmap (section 5), and tell the user where we are
   and what the next step is.
 
-Last updated: 2026-12-20. This file carries everything learned in an earlier Claude chat session so that
+Last updated: 2026-12-22 (public HTTPS ingress added: see section 3b; rules in sections 6 and 7 changed).
+This file carries everything learned in an earlier Claude chat session so that
 Claude Code can continue without re-asking. Read all of it before acting.
 
 ## 1. Who the user is and how to work with them
@@ -67,7 +68,7 @@ Goal reached: an LLM served from a GCP VM, called from Python on the user's PC t
 | Project | My First Project, ID kept out of this public repo (find it in the GCP Console; below written as `<PROJECT_ID>`) (account upgraded to paid; free credit applies first) |
 | VM | `llm-cpu-1`, zone `asia-southeast1-c` (Singapore), e2-standard-8 (8 vCPU, 32 GB RAM), 50 GB balanced disk, Debian 13 |
 | Cost | about $0.33 per hour **only while running**; stopped VM costs only disk (cents per day) |
-| Public IP | **None.** An organization policy ("External IPs for VM instances") forbids it |
+| Public IP | One reserved regional static IP `chat-ip` (asia-southeast1) attached to `llm-cpu-1` since 2026-12-22 (value: see the GCP console, deliberately not recorded in this public repo). Costs about $4/month. Before that the org policy `compute.vmExternalIpAccess` (inherited, legacy list constraint) blocked external IPs; the project's policy now overrides it with an allow-list naming only `llm-cpu-1`, so other VMs are still blocked |
 | Internet for the VM | Cloud NAT gateway `nat-sg` on Cloud Router `router-sg` (network `default`, region `asia-southeast1`) |
 | LLM server | Ollama (CPU only), systemd service, listens on `127.0.0.1:11434` **inside the VM only** |
 | Models on the VM | `llama3.2:3b` (2.0 GB), `qwen2.5:7b` (4.7 GB), `nomic-embed-text` (274 MB, embeddings) |
@@ -140,7 +141,33 @@ history), `chat_stream.py` (streaming via NDJSON), `chat_system.py` (adds a syst
 `requests` are installed on that PC. Also saved: a PDF "GCP LLM Deployment Notes" with every setup command and
 a spreadsheet "GPU vs TPU vs CPU for LLMs on GCP".
 
-## 4. How to reach the model (no public IP, so use an IAP tunnel)
+### 3b. Public HTTPS ingress (built 2026-12-22)
+
+Request path: phone/PC -> `https://chat.maradek.com` (Cloudflare DNS record `chat`, **DNS only / grey cloud**) -> static IP
+`chat-ip` -> firewall rule `allow-edge-http-https` (TCP 80,443, target tag `edge`, only `llm-cpu-1` carries it) ->
+**gateway** container (reactive Spring Cloud Gateway, TLS) -> **app** container (host network, port 8080) -> Ollama
+(`127.0.0.1:11434`).
+
+- Gateway code and CI/CD: repo `bngferozahmed/springboot-rag-gateway`, image `bngferoz/springboot-rag-gateway`
+  (public Docker Hub repo, secret `DOCKERHUB_TOKEN` saved separately in that repo). It routes only `/chat` and
+  `/chat/**` (everything else is a gateway 404), caps bodies at 16 KB, response timeout 300 s. The app still does the
+  real `X-API-Key` check; the gateway passes the header through.
+- Containers on the VM (run commands, no secrets):
+  - gateway: `sudo docker run -d --name gateway --restart unless-stopped -p 443:8443 --add-host=host.docker.internal:host-gateway -e SPRING_PROFILES_ACTIVE=tls -e APP_UPSTREAM=http://host.docker.internal:8080 -v /etc/gateway-certs:/certs:ro bngferoz/springboot-rag-gateway:latest`
+  - app: `--network host --restart unless-stopped -e APP_API_KEY="$KEY"` with image `bngferoz/springboot-rag:latest`
+  - watchtower: `--interval 120 --cleanup springboot-rag gateway` (watches **both** containers by name)
+- Certificate: Let's Encrypt via certbot (standalone, port 80) for `chat.maradek.com`, issued 2026-12-22, expires
+  2027-03-22, renewed by the `certbot.timer` systemd timer. Deploy hook
+  `/etc/letsencrypt/renewal-hooks/deploy/gateway-certs.sh` copies the PEM files to `/etc/gateway-certs` (owner uid 999 =
+  the container user); the gateway reloads them by itself (SSL bundle `reload-on-update`), no restart needed.
+- API key: lives only in `~/api_key.txt` on the VM (user `bngferozahmed`) and in the app container's `APP_API_KEY`.
+  Rotate by regenerating the file and recreating the app container. It was exposed in screenshots three times and
+  rotated each time (the current key is the fourth). **Never print it. Never run a command whose first word is an expansion of it.**
+- Pasting into the VM's browser SSH can prepend a stray `^[[200~` to the text. Start pasted commands with `true;` so
+  the marker lands on a harmless word, and ask the user to type `clear` before taking screenshots.
+- Not done yet: rate limiting and an API-key check at the gateway; automated TLS test; the mobile app.
+
+## 4. How to reach the model for development (IAP tunnel; production traffic uses the public HTTPS endpoint, section 3b)
 
 Prerequisites on the PC: Google Cloud CLI installed and signed in (done on the main PC; **not yet on the second PC**).
 `gcloud init` once failed a proxy/DNS reachability check; use `gcloud init --skip-diagnostics`.
@@ -191,14 +218,20 @@ container image; decide with the user.
 9. **GPU serving (needs user approval and quota):** upgrade path is a G2 (NVIDIA L4) VM with vLLM, then point Spring AI
    at its OpenAI-compatible endpoint (`spring-ai-starter-model-openai` with a custom `base-url`); compare tokens/s with the
    CPU numbers above.
+10. **Mobile chat app:** Flutter app in `mobile/` (package `com.maradek`) calling `https://chat.maradek.com/chat` with
+    the API key entered in the app (secure storage), never baked into the repo. CI builds a signed AAB as an Actions
+    artifact; the user uploads it to the Play Console. Not started yet.
 
 ## 6. Rules and safety (important)
 
 - **Cloud cost:** never create, start, stop, resize or delete VMs, NAT gateways, disks or other billable resources,
   and never change billing, without asking first and stating the cost. Always remind the user to stop `llm-cpu-1`
   when the session ends. Never leave GPU VMs running.
-- **Network exposure:** do not open port 11434 or any other port to the internet, do not add external IPs
-  (an org policy blocks them anyway), do not change firewall rules without approval.
+- **Network exposure:** the only ports open to the internet are TCP 80 and 443 on `llm-cpu-1` (rule
+  `allow-edge-http-https`, target tag `edge`). Never open 11434 (Ollama), 8080 (app), 22 or any other port to the
+  internet. SSH is allowed only from the IAP range (`default-allow-ssh` limited to `35.235.240.0/20`); the default RDP
+  rule was deleted. Do not give any other VM an external IP, and do not change firewall rules or the org policy
+  override without the user's explicit approval.
 - **Secrets:** no tokens, keys, passwords or SSH private keys in the repo. Use `.gitignore` for `.env`, `*.pem`,
   `application-local.properties`, build output and `.ssh` material. The SSH key from `gcloud` lives in the user's
   `~/.ssh`; never copy it into the project.
@@ -215,7 +248,7 @@ container image; decide with the user.
 | Symptom | Cause / fix |
 |---|---|
 | `apt` on the VM: "Network is unreachable" | VM has no external IP. Cloud NAT (`nat-sg`) provides internet |
-| Cannot select Ephemeral external IP | Org policy forbids external IPs; use NAT, not a public IP |
+| Cannot select an external IP for a VM | Org policy `compute.vmExternalIpAccess` allows it only for `llm-cpu-1` (per-instance allow-list on the project); any other VM stays blocked unless approved |
 | `gcloud init` asks for a proxy | A reachability check to dl.google.com failed. Ctrl+C, then `gcloud init --skip-diagnostics` |
 | `curl.exe: command not found` | Command typed in the VM's Linux terminal; run it in Windows PowerShell |
 | Command shows `>` and never runs | Unbalanced quote in a pasted command; Ctrl+C and paste a one-line version |
