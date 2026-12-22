@@ -49,3 +49,26 @@ jobs:
             ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The edge gateway (gateway/) is a separate Maven project. For now CI only builds and tests it;
+  # its image is added in a later step.
+  gateway-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: gateway/pom.xml
+
+      - name: Build and test gateway
+        run: ./mvnw -B verify
