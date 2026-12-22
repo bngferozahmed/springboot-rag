@@ -25,3 +25,6 @@ docker build -t springboot-rag .
 ## CI/CD (planned)
 
 GitHub Actions builds the image and pushes it to a public Docker Hub repo; the VM pulls the new image automatically.
+
+## Related repositories
+- [springboot-rag-gateway](https://github.com/bngferozahmed/springboot-rag-gateway): the public edge (reactive Spring Cloud Gateway, TLS and routing) in front of this app.
